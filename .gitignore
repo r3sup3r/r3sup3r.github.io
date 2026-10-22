@@ -21,6 +21,7 @@ id_ed25519
 .ssh/
 
 # Editor
+.fuse_hidden*
 .vscode/
 .idea/
 *.swp
