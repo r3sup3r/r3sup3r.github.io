@@ -17,49 +17,22 @@
     });
   }
 
-  // Decode-glitch effect — scrambles text then resolves char by char
-  var DECODE_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZアイウエオカキクケコ@#%&*+=0123456789';
-  function decodeTitle(el, text) {
-    if (!el || el._decoding) return;
-    el._decoding = true;
-    var chars = text.split('');
-    var len = chars.length;
-    var locked = new Array(len);
-    var scr = chars.map(function(ch) { return ch === ' ' ? ' ' : DECODE_CHARS[Math.floor(Math.random() * DECODE_CHARS.length)]; });
-    var lockIdx = 0;
-    el.textContent = scr.join('');
-    var cyc = setInterval(function() {
-      for (var i = 0; i < len; i++) {
-        if (!locked[i] && chars[i] !== ' ') scr[i] = DECODE_CHARS[Math.floor(Math.random() * DECODE_CHARS.length)];
-      }
-      el.textContent = scr.join('');
-    }, 50);
-    var lck = setInterval(function() {
-      while (lockIdx < len && chars[lockIdx] === ' ') { locked[lockIdx] = true; lockIdx++; }
-      if (lockIdx < len) { scr[lockIdx] = chars[lockIdx]; locked[lockIdx] = true; lockIdx++; el.textContent = scr.join(''); }
-      if (lockIdx >= len) { clearInterval(lck); clearInterval(cyc); el.textContent = text; el._decoding = false; }
-    }, 60);
+  // Sub-page title on load: a short CSS glitch flash over text that stays
+  // readable throughout (replaces a letter-by-letter decode that hid titles for 1-2s).
+  function heroTitleIn() {
+    var heroH1 = document.querySelector('.project-hero h1, .page-hero h1, .article-hero h1, .single-project-hero h1');
+    if (!heroH1) return;
+    if (!heroH1.getAttribute('data-text')) heroH1.setAttribute('data-text', heroH1.textContent);
+    setTimeout(function() {
+      heroH1.classList.add('glitch-in');
+      heroH1.addEventListener('animationend', function() {
+        heroH1.classList.remove('glitch-in');
+      }, { once: true });
+    }, 300);
   }
 
   window.addEventListener('DOMContentLoaded', () => {
-    // Sub-page hero animation on load
-    const heroH1 = document.querySelector('.project-hero h1, .page-hero h1, .article-hero h1, .single-project-hero h1');
-    if (heroH1) {
-      var originalText = heroH1.textContent;
-      if (!heroH1.getAttribute('data-text')) heroH1.setAttribute('data-text', originalText);
-      // Article posts get the old CSS glitch-in; all other pages get decode
-      if (heroH1.closest('.article-hero')) {
-        setTimeout(function() {
-          heroH1.classList.add('glitch-in');
-          heroH1.addEventListener('animationend', function() {
-            heroH1.classList.remove('glitch-in');
-          }, { once: true });
-        }, 300);
-      } else {
-        heroH1.textContent = '\u00A0';
-        setTimeout(function() { decodeTitle(heroH1, originalText); }, 300);
-      }
-    }
+    heroTitleIn();
 
     // --- Logo: wrap "GHOST" in a span for partial auto-glitch ---
     const logo = document.querySelector('.logo');
@@ -168,6 +141,7 @@
   // ── SITE-WIDE SEARCH INDEX ──
   // All searchable content — urls are relative to yanga root
   const searchIndex = [
+    { title: "DNS Enumeration: The Map Before the Territory", section: "blog", tagLabel: "POST", desc: "DNS reconnaissance run end to end in a Docker lab: pull a whole zone with one unauthenticated transfer, read the network from its own records, close it with TSIG, verify, and detect.", tags: ["dns", "zone transfer", "axfr", "enumeration", "reconnaissance", "pentesting", "bind9", "tsig", "subdomain", "t1590.002"], url: "posts/dns-enumeration-the-map-before-the-territory.html" },
     { title: "Penetration Testing", section: "hub", tagLabel: "SECTION", desc: "Web application (WAPT) and infrastructure penetration testing.", tags: ["pentesting", "wapt", "web", "infrastructure", "network"], url: "sections/pentesting.html" },
     { title: "AI Agent Security", section: "hub", tagLabel: "SECTION", desc: "Attacking LLM applications and the agent infrastructure around them.", tags: ["ai", "red team", "llm", "prompt injection"], url: "sections/ai-red-teaming.html" },
     { title: "About", section: "site", tagLabel: "PROFILE", desc: "Who I am and how to get in touch.", tags: ["about", "whoami", "contact"], url: "about.html" },
@@ -1203,22 +1177,7 @@
         newContent.forEach(function(el) { el.classList.remove('page-entering'); });
 
         // 13. Re-trigger any page-specific setup — title animation
-        var heroH1 = document.querySelector('.project-hero h1, .page-hero h1, .article-hero h1, .single-project-hero h1');
-        if (heroH1) {
-          var originalText = heroH1.textContent;
-          if (!heroH1.getAttribute('data-text')) heroH1.setAttribute('data-text', originalText);
-          if (heroH1.closest('.article-hero')) {
-            setTimeout(function() {
-              heroH1.classList.add('glitch-in');
-              heroH1.addEventListener('animationend', function() {
-                heroH1.classList.remove('glitch-in');
-              }, { once: true });
-            }, 300);
-          } else {
-            heroH1.textContent = '\u00A0';
-            setTimeout(function() { decodeTitle(heroH1, originalText); }, 300);
-          }
-        }
+        heroTitleIn();
 
         // 14. Re-init quotes if back on home page
         if (window.initQuotes && document.getElementById('quote-output')) {
@@ -1364,21 +1323,39 @@ window.addEventListener('pageshow', function (e) {
 (function () {
   var css = document.createElement('style');
   css.textContent = `
-.post-toc { position: fixed; top: 196px; left: calc(50% + 560px); width: 232px; max-height: 62vh; overflow-y: auto; z-index: 5; scrollbar-width: none; -ms-overflow-style: none; }
-.post-toc::-webkit-scrollbar { width: 0; height: 0; }
-.post-toc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 0 0 14px 20px; }
-.post-toc-label { font-family: var(--font-body); font-size: 0.6rem; letter-spacing: 2.5px; text-transform: uppercase; color: var(--text-muted); }
-.post-toc-count { font-family: var(--font-body); font-size: 0.6rem; letter-spacing: 1px; color: var(--accent); text-shadow: 0 0 6px rgba(var(--accent-rgb),0.5); }
-.post-toc ul { list-style: none; margin: 0; padding: 0; position: relative; }
+/* Same surface as the article card (.article-body in style.css): slate card in
+   dark mode, translucent white in light mode, 1px border, 14px radius. */
+.post-toc { --toc-bg: #151922; position: fixed; top: 196px; width: 220px; z-index: 6; background: var(--toc-bg); border: 1px solid #232a38; border-radius: 14px; padding: 6px 6px 10px; }
+html[data-mode="light"] .post-toc { --toc-bg: #f7f9fc; border-color: var(--border); }
+.post-toc.floating { box-shadow: 0 12px 32px rgba(0,0,0,0.45); border-color: rgba(var(--accent-rgb),0.35); }
+html[data-mode="light"] .post-toc.floating { box-shadow: 0 12px 32px rgba(60,80,120,0.22); }
+.post-toc-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 10px 10px 12px; background: none; border: 0; border-radius: 9px; cursor: pointer; text-align: left; color: inherit; }
+.post-toc-head:hover { background: rgba(var(--accent-rgb),0.06); }
+.post-toc-head:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
+.post-toc-label { flex: 1; font-family: var(--font-body); font-size: 0.75rem; letter-spacing: 2px; text-transform: uppercase; color: var(--text-bright); white-space: nowrap; }
+.post-toc-count { white-space: nowrap; }
+.post-toc-chev { font-size: 0.75rem; color: var(--text-muted); transition: transform .25s ease; }
+.post-toc-icon { display: none; font-size: 0.9rem; color: var(--accent); }
+.post-toc.folded { width: auto; padding-bottom: 6px; }
+/* folded + no room in the gutter: icon-only button */
+.post-toc.compact { padding: 4px; }
+.post-toc.compact .post-toc-head { padding: 10px 11px; }
+.post-toc.compact .post-toc-label, .post-toc.compact .post-toc-count, .post-toc.compact .post-toc-chev { display: none; }
+.post-toc.compact .post-toc-icon { display: inline-block; }
+.post-toc.folded .post-toc-chev { transform: rotate(-90deg); }
+.post-toc.folded ul { display: none; }
+.post-toc ul::-webkit-scrollbar { width: 0; height: 0; }
+.post-toc-count { font-family: var(--font-body); font-size: 0.75rem; letter-spacing: 1px; color: var(--accent); text-shadow: 0 0 6px rgba(var(--accent-rgb),0.5); }
+.post-toc ul { list-style: none; position: relative; margin: 4px 0 0; padding: 8px 10px 0 12px; border-top: 1px solid var(--border); max-height: calc(62vh - 50px); overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; }
 .post-toc li { position: relative; }
-.post-toc li::before { content: ''; position: absolute; left: 2px; top: 14px; width: 10px; height: 10px; border-radius: 50%; background: var(--bg-deep); border: 2px solid var(--border); box-sizing: border-box; z-index: 1; transition: background .25s ease, border-color .25s ease, box-shadow .25s ease; }
+.post-toc li::before { content: ''; position: absolute; left: 2px; top: 14px; width: 10px; height: 10px; border-radius: 50%; background: var(--toc-bg); border: 2px solid var(--border); box-sizing: border-box; z-index: 1; transition: background .25s ease, border-color .25s ease, box-shadow .25s ease; }
 .post-toc a { display: block; padding: 7px 0 7px 28px; color: var(--text-muted); font-family: var(--font-body); font-size: 0.82rem; line-height: 1.35; text-decoration: none; transition: color .2s ease; }
 .post-toc a:hover { color: var(--text-bright); }
 .post-toc li.done a { color: var(--text-secondary); }
 .post-toc li.done::before { border-color: rgba(var(--accent-rgb),0.5); background: rgba(var(--accent-rgb),0.5); }
 .post-toc li.on a { color: var(--accent); }
 .post-toc li.on::before { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 10px rgba(var(--accent-rgb),0.9); }
-@media (max-width: 1600px) { .post-toc { display: none; } }`;
+@media (max-width: 1199px) { .post-toc { display: none; } }`;
   document.head.appendChild(css);
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -1394,7 +1371,7 @@ window.addEventListener('pageshow', function (e) {
     if (hs.length < 2) return;
 
     var toc = document.createElement('aside'); toc.id = 'post-toc'; toc.className = 'post-toc';
-    var html = '<div class="post-toc-head"><span class="post-toc-label">On this page</span><span class="post-toc-count"></span></div><ul>';
+    var html = '<button type="button" class="post-toc-head" aria-expanded="true" aria-controls="post-toc-list" title="On this page"><i class="fa-solid fa-list-ul post-toc-icon" aria-hidden="true"></i><span class="post-toc-label">On this page</span><span class="post-toc-count"></span><i class="fa-solid fa-chevron-down post-toc-chev" aria-hidden="true"></i></button><ul id="post-toc-list">';
     hs.forEach(function (h) { html += '<li><a href="#' + h.id + '" data-target="' + h.id + '">' + h.textContent + '</a></li>'; });
     toc.innerHTML = html + '</ul>';
     document.body.appendChild(toc);
@@ -1410,12 +1387,55 @@ window.addEventListener('pageshow', function (e) {
     var lis = toc.querySelectorAll('li');
     var ul = toc.querySelector('ul');
     var countEl = toc.querySelector('.post-toc-count');
-    var PIN = 196; // sticky top once the rectangle scrolls under it
+    // Sticky top: a small gap below the sticky menu bar's bottom edge while
+    // scrolling (bar height varies by width, so it is measured).
+    var navEl = document.querySelector('nav');
+    var NAV_GAP = 4;
+    function pinTop() { return (navEl ? Math.round(navEl.getBoundingClientRect().bottom) : 0) + NAV_GAP; }
+    var GAP = 16, OPEN_W = 220;
+
+    // Folding: the reader's choice is remembered (localStorage). With no
+    // choice yet, the panel starts open only when it fits in the right gutter.
+    var head = toc.querySelector('.post-toc-head');
+    var KEY = 'yanga-toc-folded', saved = null;
+    try { saved = localStorage.getItem(KEY); } catch (x) {}
+    function fits() {
+      var vw = document.documentElement.clientWidth;
+      return vw - body.getBoundingClientRect().right >= OPEN_W + 2 * GAP;
+    }
+    function setFolded(f) {
+      toc.classList.toggle('folded', f);
+      head.setAttribute('aria-expanded', f ? 'false' : 'true');
+    }
+    setFolded(saved !== null ? saved === '1' : !fits());
+    head.addEventListener('click', function () {
+      var f = !toc.classList.contains('folded');
+      setFolded(f);
+      try { localStorage.setItem(KEY, f ? '1' : '0'); } catch (x) {}
+      place();
+    });
+
     function place() {
-      // Keep the TOC vertically inside the post rectangle: never let its top
+      // Horizontal: centred in the right gutter when it fits. If not: folded,
+      // it shrinks to an icon button kept in the gutter; open, it docks to the
+      // window's right edge and floats over the card (with a shadow).
+      var r = body.getBoundingClientRect();
+      var vw = document.documentElement.clientWidth;
+      var gutter = vw - r.right;
+      var folded = toc.classList.contains('folded');
+      toc.classList.remove('compact');
+      var w = toc.offsetWidth;
+      var inGutter = gutter >= w + 2 * GAP;
+      if (folded && !inGutter) { toc.classList.add('compact'); w = toc.offsetWidth; }
+      var left = inGutter ? r.right + (gutter - w) / 2
+               : folded ? vw - w - Math.max(8, (gutter - w) / 2)
+               : vw - w - GAP;
+      toc.style.left = Math.round(left) + 'px';
+      toc.classList.toggle('floating', !inGutter && !folded);
+      // Vertical: keep the panel inside the post rectangle: never let its top
       // rise above the rectangle's top edge (matters when scrolled to the top),
       // and never let its bottom fall past the rectangle's bottom edge.
-      var r = body.getBoundingClientRect();
+      var PIN = pinTop();
       var top = Math.max(PIN, r.top);
       var h = toc.offsetHeight;
       if (top + h > r.bottom) top = Math.max(PIN, r.bottom - h);
@@ -1442,6 +1462,7 @@ window.addEventListener('pageshow', function (e) {
     window.__tocSpy = spy;
     window.addEventListener('scroll', spy, { passive: true });
     window.addEventListener('resize', place, { passive: true });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(place); // widths change once webfonts load
     place();
     spy();
   };
