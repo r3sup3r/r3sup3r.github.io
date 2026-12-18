@@ -1,0 +1,28 @@
+; ==========================================================================
+; Reverse zone for 172.30.0.0/24 — PTR records map IPs back to hostnames.
+; Sweep the range with reverse lookups and the network names itself.
+; ==========================================================================
+$TTL 3600
+@       IN  SOA ns1.corp.lab. admin.corp.lab. (
+            2026102201  ; serial
+            3600        ; refresh
+            600         ; retry
+            604800      ; expire
+            300 )       ; minimum TTL
+
+@       IN  NS  ns1.corp.lab.
+@       IN  NS  ns2.corp.lab.
+
+5       IN  PTR ad01.corp.lab.
+10      IN  PTR ns1.corp.lab.
+11      IN  PTR ns2.corp.lab.
+25      IN  PTR mail.corp.lab.
+60      IN  PTR jenkins-dev.corp.lab.
+61      IN  PTR gitlab-internal.corp.lab.
+70      IN  PTR backup.corp.lab.
+72      IN  PTR fileserver.corp.lab.
+80      IN  PTR www.corp.lab.
+81      IN  PTR staging.corp.lab.
+82      IN  PTR test.corp.lab.
+90      IN  PTR grafana.corp.lab.
+99      IN  PTR vault.corp.lab.

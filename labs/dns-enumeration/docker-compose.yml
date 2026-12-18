@@ -1,0 +1,46 @@
+# DNS Enumeration Lab — "The Map Before the Territory"
+#
+# Two containers on one private network:
+#   dns      — a deliberately misconfigured BIND9 authoritative server for corp.lab
+#   attacker — a toolbox (dig/host/dnsrecon/dnsx) you run the enumeration from
+#
+#   docker compose up -d --build          # bring the lab up
+#   docker compose exec attacker bash      # drop into the attacker box
+#   docker compose down                    # tear it all down, no trace left
+#
+# The DNS server is also published on 127.0.0.1:5354 so you can attack it with
+# your own host tools (dig -p 5354 @127.0.0.1 ...) instead of the attacker box.
+
+services:
+  dns:
+    build: ./bind
+    container_name: dnslab-dns
+    hostname: ns1
+    networks:
+      corp:
+        ipv4_address: 172.30.0.10
+    ports:
+      - "127.0.0.1:5354:53/udp"
+      - "127.0.0.1:5354:53/tcp"
+    restart: unless-stopped
+
+  attacker:
+    build: ./attacker
+    container_name: dnslab-attacker
+    depends_on:
+      - dns
+    networks:
+      corp:
+        ipv4_address: 172.30.0.20
+    # Point the box's own resolver at the lab DNS so bare `dig www.corp.lab` works.
+    dns:
+      - 172.30.0.10
+    command: ["sleep", "infinity"]
+    tty: true
+
+networks:
+  corp:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

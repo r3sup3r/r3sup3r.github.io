@@ -1,0 +1,73 @@
+// ==========================================================================
+// corp.lab authoritative DNS — HARDENED configuration
+// ==========================================================================
+// The inverse of bind/named.conf. To apply the fix in the running lab:
+//
+//   docker compose cp fix/named.conf.hardened dns:/etc/bind/named.conf
+//   docker compose restart dns
+//
+// Then re-run the attack from the Verify step and watch AXFR turn to REFUSED,
+// while the secondary — holding the key below — can still pull the zone.
+//
+// This key is baked in so the lab runs out of the box. On a real server you
+// generate your own and never commit it:  tsig-keygen -a hmac-sha256 xfer-key
+
+key "xfer-key" {
+    algorithm hmac-sha256;
+    secret "HkRcBMQsv2jDqx6vu8bR5fGZOQorc4r1ObwBUHuu/r8=";
+};
+
+options {
+    directory "/var/cache/bind";
+
+    // Authoritative-only. Do not recurse for strangers — no open resolver.
+    recursion no;
+    allow-query { any; };     // answering authoritative queries is the job
+    querylog yes;             // log every query — the defender's core DNS artifact
+
+    // Deny transfers globally; zones re-grant them narrowly, by key.
+    allow-transfer { none; };
+
+    dnssec-validation no;
+    listen-on { any; };
+    listen-on-v6 { none; };
+};
+
+// A hardened server logs more, not less: a refused AXFR is now a security event.
+// Detect step reads:  docker compose exec dns cat /var/cache/bind/queries.log
+logging {
+    channel query_log {
+        file "/var/cache/bind/queries.log" versions 3 size 5m;
+        severity info;
+        print-time yes;
+        print-category yes;
+    };
+    category queries   { query_log; };
+    category xfer-out  { query_log; };
+    category security  { query_log; };
+};
+
+// A transfer is allowed only to a client that proves it holds the shared key.
+// IP allow-lists alone are weaker: AXFR is TCP, so blind spoofing can't finish
+// the handshake, but the list trusts whatever machine holds that address (taken
+// over by ARP spoofing on the segment, or a compromised box). TSIG makes the
+// peer prove it holds the key.
+zone "corp.lab" {
+    type master;
+    file "/etc/bind/zones/db.corp.lab";
+    allow-transfer { key xfer-key; };
+};
+
+zone "0.30.172.in-addr.arpa" {
+    type master;
+    file "/etc/bind/zones/db.172.30.0";
+    allow-transfer { key xfer-key; };
+};
+
+// Defence in depth this file alone cannot express:
+//   * Split-horizon / split DNS: internal names (ad01, jenkins-dev, vault,
+//     backup, fileserver...) live in an INTERNAL view only. The external view
+//     publishes just www, mail, vpn and the NS/MX it must.
+//   * No secrets in TXT records. The "legacy creds" note never belongs in DNS.
+//   * Drop or scope the wildcard; it turns every typo and guessed name into a
+//     valid answer and hides the failed-lookup spike defenders alert on.

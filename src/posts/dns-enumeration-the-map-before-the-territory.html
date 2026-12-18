@@ -1,0 +1,172 @@
+<!--
+{
+  "title": "DNS Enumeration: The Map Before the Territory — YANGA",
+  "description": "DNS reconnaissance run end to end in a Docker lab: pull a company's whole zone with one unauthenticated transfer, read the network out of its own hostnames, then close the door with TSIG, prove it's shut, and watch the attempt in the logs.",
+  "layout": "base",
+  "activeNav": "blog",
+  "date": "2026-10-22",
+  "excerpt": "A zone transfer isn't an exploit. It's a feature answering a question it should have refused. Point dig at a name server, ask for the whole zone, and if it was told to say yes you get the domain controller, the CI box, the secrets manager and backups in one request — sometimes a password someone pasted into a TXT record. The full loop on it, in a lab you can run: make it leak, read the map, shut it with TSIG, prove it's shut, and see it in the logs.",
+  "category": "Pentesting",
+  "catKey": "pentesting",
+  "section": "pentesting",
+  "read": "10 min",
+  "icon": "fa-sitemap"
+}
+-->
+
+<div class="article-hero">
+  <div class="breadcrumb-path"><a href="{{root}}index.html">yanga</a><span class="sep">/</span><a href="{{root}}blog.html">blog</a><span class="sep">/</span><span class="current">DNS Enumeration: The Map Before the Territory</span></div>
+  <h1>DNS Enumeration: The Map Before the Territory</h1>
+  <div class="article-meta">
+    <a class="meta-tag" href="{{root}}blog.html#pentesting">Pentesting</a>
+    <span>October 2026</span>
+    <span>10 min read</span>
+  </div>
+</div>
+
+<article class="article-body">
+  <p class="lede">Before you touch a single service, DNS hands you the map. The whole loop on it, run in a lab you can stand up in two minutes: make a company's name server leak, read the network out of its own records, shut the door with an authenticated transfer, prove the same attack now fails, and watch the attempt land in the logs.</p>
+
+  <p>Enumeration is mostly infrastructure truthfully answering questions it was never meant to take from you. Nowhere is that clearer than DNS. A zone transfer isn't an exploit — it's a replication feature doing exactly what it was configured to do. The skill isn't the command; it's knowing which cheap question empties the safe, and, from the other chair, knowing a secondary from a stranger.</p>
+
+  <p>Everything below runs against <a href="https://github.com/r3sup3r/r3sup3r.github.io/tree/main/labs/dns-enumeration" target="_blank" rel="noopener noreferrer">the DNS enumeration lab</a>: one deliberately misconfigured BIND9 server for a fake company, <code>corp.lab</code>, and an attacker box with the tools. No internet target, nothing pointed at anyone. <code>docker compose up -d --build</code> and you're in.</p>
+
+  <h2 id="profile">The profile</h2>
+
+  <table>
+    <tbody>
+      <tr><td><strong>Attack</strong></td><td>DNS enumeration — zone transfer (AXFR), record harvesting, reverse sweep, subdomain brute force</td></tr>
+      <tr><td><strong>Precondition</strong></td><td>a name server that answers transfers to anyone (<code>allow-transfer { any; }</code>), publishes internal names, or leaks in TXT records</td></tr>
+      <tr><td><strong>Layer</strong></td><td>② Configuration (of ① code · ② configuration · ③ operations). A replication feature exposed to the world, exactly as told</td></tr>
+      <tr><td><strong>Privilege needed</strong></td><td>none, fully unauthenticated</td></tr>
+      <tr><td><strong>MITRE ATT&amp;CK</strong></td><td>T1590.002 (Gather Victim Network Information: DNS) · T1595.003 (Active Scanning: Wordlist Scanning, for the subdomain brute force)</td></tr>
+      <tr><td><strong>Lab target</strong></td><td>ns1 <code>corp.lab</code> (<code>172.30.0.10</code>) · <strong>Attacker:</strong> <code>dig</code>, <code>host</code>, <code>dnsrecon</code>, <code>dnsenum</code></td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="what">1 · What the attack is</h2>
+
+  <p>DNS is the first map of a target. Before you have a single open port in hand, the name server can tell you the mail path, the public services, the IP ranges in use, the internal hostnames — and, more often than anyone would like, a secret someone dropped into a record and forgot was world-readable. None of it needs a login. Most of it needs one request.</p>
+
+  <p>The crown jewel is the <strong>zone transfer</strong>. A secondary name server keeps itself in sync by asking the primary for the entire zone in one shot — an <code>AXFR</code> query. It exists so your own name servers agree with each other. If the primary hands that transfer to <em>anyone</em> who asks, one request dumps every record it holds.</p>
+
+  <pre><code>dig AXFR corp.lab @172.30.0.10</code></pre>
+
+  <p>Trimmed output, with my notes after the <code>;</code>:</p>
+
+  <pre><code>corp.lab.        IN TXT  "corp-lab: migration to ad01 in progress - legacy creds admin/Summer2026! still active on jenkins-dev"
+ad01.corp.lab.            IN A   172.30.0.5    ; domain controller
+jenkins-dev.corp.lab.     IN A   172.30.0.60   ; CI, probably weak creds
+gitlab-internal.corp.lab. IN A   172.30.0.61
+backup.corp.lab.          IN A   172.30.0.70
+fileserver.corp.lab.      IN A   172.30.0.72
+staging.corp.lab.         IN A   172.30.0.81
+vault.corp.lab.           IN A   172.30.0.99   ; secrets manager
+vpn.corp.lab.             IN A   203.0.113.10
+...  25 records total</code></pre>
+
+  <p>A domain controller, CI, a secrets manager, backups, staging, the VPN's external IP — and a credential sitting in a TXT record — in a single unauthenticated query. That's the whole internal estate, labelled, before the engagement has really started.</p>
+
+  <h2 id="why">2 · Why it works (the mechanism)</h2>
+
+  <p>Four separate things make a name server leak, and only the first is the headline.</p>
+
+  <p><strong>(a) The transfer answers because it was told to.</strong> <code>allow-transfer { any; }</code> in the server's config makes the primary hand the full zone to any client. The protocol is working exactly as configured — the configuration is the bug. The default on a sane server is to refuse everyone and re-grant the transfer only to named secondaries.</p>
+
+  <p><strong>(b) Hostnames are intent made public.</strong> <code>vault</code>, <code>ad01</code>, <code>jenkins-dev</code> exist because someone needed to reach those boxes by name. That same convenience is a labelled map for an attacker — the name tells you the technology, the environment, and often the value of the target before you've sent it a packet.</p>
+
+  <p><strong>(c) TXT records are notes with no privacy setting.</strong> DNS has no "internal only" by default; a TXT record is readable by the whole internet. A credential, an internal hostname, a migration note left in one is published, not stored.</p>
+
+  <p><strong>(d) The wildcard quietly breaks brute force — and that's the tell.</strong> When the transfer is closed, you fall back to guessing names from a wordlist. Try it in the lab and watch the catch:</p>
+
+  <pre><code>www.corp.lab                     -> 172.30.0.80     # real
+realname-ns1.corp.lab            -> 172.30.0.200    # does not exist
+definitely-not-real-xyz.corp.lab -> 172.30.0.200    # does not exist
+backup.corp.lab                  -> 172.30.0.70     # real</code></pre>
+
+  <p>A <strong>wildcard record</strong> (<code>*.corp.lab</code>) answers for every name nobody defined, so a brute-force list reports thousands of "hits" and buries the handful of real ones. Recognising it — random names all return the same address, <code>172.30.0.200</code> — is the skill. It's also exactly why the zone transfer, when you can get it, beats brute force every time: the transfer gives you the real names; brute force gives you the wildcard's noise.</p>
+
+  <p>And the quiet one: a <strong>reverse sweep</strong>. PTR records map IPs back to names, so walking the range makes the hosts introduce themselves — transfer or no transfer.</p>
+
+  <pre><code>dig +short -x 172.30.0.5     # ad01.corp.lab.
+dig +short -x 172.30.0.99    # vault.corp.lab.</code></pre>
+
+  <h2 id="run">3 · Run it <em>(in the lab)</em></h2>
+
+  <p>From the attacker box, the lab resolver already points at <code>corp.lab</code>'s server, so the cheap questions come first and the expensive one last:</p>
+
+  <pre><code># records anyone can ask for
+dig corp.lab TXT +short          # the leaked credential shows up here
+dig corp.lab NS +short           # ns1, ns2
+dig corp.lab MX +short           # mail.corp.lab
+
+# the whole map, one request
+dig AXFR corp.lab @172.30.0.10
+
+# dnsrecon flags the win for you
+dnsrecon -n 172.30.0.10 -d corp.lab -t axfr
+#   [+] Zone Transfer was successful!!
+#   [*]   TXT corp-lab: migration to ad01 ... legacy creds admin/Summer2026! ...</code></pre>
+
+  <p>The <a href="https://github.com/r3sup3r/r3sup3r.github.io/tree/main/labs/dns-enumeration" target="_blank" rel="noopener noreferrer">lab walkthrough</a> runs the full sequence — basic records, transfer, the wildcard trap, the reverse sweep — with the captured output for each.</p>
+
+  <h2 id="countermeasure">4 · Shut it</h2>
+
+  <p>The fix is the exact inverse of what made it leak, and it has to keep legitimate replication working or it gets reverted next week.</p>
+
+  <ul>
+    <li><strong>Refuse transfers by default, re-grant by key.</strong> <code>allow-transfer { none; }</code> globally, then per zone <code>allow-transfer { key xfer-key; }</code>. The transfer is allowed only to a client that proves it holds a shared <strong>TSIG</strong> key — your real secondary. An IP allow-list alone is weaker: AXFR runs over TCP, so a blind spoofer can't finish the handshake, but the list trusts whatever machine holds that address, whether someone took it over on the segment (ARP spoofing) or compromised the box behind it. TSIG makes the peer prove it holds the key.</li>
+    <li><strong>Turn recursion off</strong> on an authoritative server (<code>recursion no;</code>) so it stops doubling as an open resolver.</li>
+    <li><strong>No secrets in DNS.</strong> The credential TXT record comes out entirely — DNS is not a place to store anything you wouldn't publish.</li>
+    <li><strong>Split-horizon, and drop the wildcard.</strong> Internal names (<code>ad01</code>, <code>vault</code>, <code>jenkins-dev</code>) live in an internal view the outside world never sees; the external view publishes only what it must. The wildcard goes too: it slows a brute-forcer down, but it turns every typo and every guessed name into a valid answer, and it erases the failed-lookup spike you'd alert on (§6).</li>
+  </ul>
+
+  <h2 id="verify">5 · Verify the fix <em>(the same attack should now fail)</em></h2>
+
+  <p>Re-run the transfer from §3. It's refused:</p>
+
+  <pre><code>dig AXFR corp.lab @172.30.0.10
+;; ->>HEADER<<- opcode: QUERY, status: REFUSED, id: 62320
+; Transfer failed.</code></pre>
+
+  <p>Normal resolution is untouched, and the legitimate secondary — holding the key — still syncs all 25 records:</p>
+
+  <pre><code>dig +short www.corp.lab                                   # 172.30.0.80, still works
+dig AXFR corp.lab @172.30.0.10 \
+    -y 'hmac-sha256:xfer-key:&lt;key&gt;'                       # full zone, authenticated</code></pre>
+
+  <p>That's the test that matters: the attack fails and the business function keeps working. Proving only the first half is how you ship a fix that breaks replication.</p>
+
+  <h2 id="detect">6 · Detect it (blue-team view)</h2>
+
+  <p>The server logged all of it. <strong>While it was vulnerable</strong>, the transfer stands out — a full AXFR to a client that isn't your secondary:</p>
+
+  <pre><code>queries:  client 172.30.0.20 (corp.lab): query: corp.lab IN AXFR
+xfer-out: client 172.30.0.20 (corp.lab): transfer of 'corp.lab/IN': AXFR ended: 25 records</code></pre>
+
+  <p><strong>After hardening</strong>, the blocked attempt becomes a security event — you watch the attacker try and fail, while the keyed transfer is tagged with its TSIG name:</p>
+
+  <pre><code>security: client 172.30.0.20 (corp.lab): zone transfer 'corp.lab/AXFR/IN' denied
+xfer-out: client 172.30.0.20/key xfer-key (corp.lab): transfer of 'corp.lab/IN': AXFR started: TSIG xfer-key</code></pre>
+
+  <p>Both lines come from <code>172.30.0.20</code> because in the lab the attacker box also plays the secondary, holding the key. On a real network the keyed transfer comes from ns2's address (<code>172.30.0.11</code> in this zone), and that pairing, the known address plus a valid key, is what "known secondary" means below.</p>
+
+  <p>Two rules worth writing from this:</p>
+  <ul>
+    <li><strong>Any AXFR from an address that isn't a known secondary</strong> → alert. It's either a misconfiguration or reconnaissance; it is never normal client traffic.</li>
+    <li><strong>A spike of failed lookups under one domain</strong> → subdomain brute forcing. (You won't see it in this lab precisely because the wildcard suppresses the failures — which is itself worth flagging.)</li>
+  </ul>
+
+  <h2 id="lesson">Lesson: the feature answered a question it should have refused</h2>
+
+  <p>Nothing here was an exploit. The zone transfer, the readable TXT record, the helpful hostnames, the catch-all wildcard — every one is a feature doing its job. Enumeration is mostly that: systems answering, honestly, questions they were never meant to take from a stranger. The offensive edge is knowing which question empties the safe. The defensive edge is logging the question and knowing a secondary from a stranger. Same loop as always — build it open, read it, name the exact setting that let you in, shut it, and prove it's shut.</p>
+
+  <h2 id="further-reading">Further reading</h2>
+
+  <ul>
+    <li><a href="https://datatracker.ietf.org/doc/html/rfc5936" target="_blank" rel="noopener noreferrer">RFC 5936 — DNS Zone Transfer Protocol (AXFR)</a>. What a transfer is actually specified to do.</li>
+    <li><a href="https://datatracker.ietf.org/doc/html/rfc8945" target="_blank" rel="noopener noreferrer">RFC 8945 — Secret Key Transaction Authentication for DNS (TSIG)</a>. The authenticated-transfer mechanism the fix relies on.</li>
+    <li><a href="https://bind9.readthedocs.io/en/latest/chapter3.html" target="_blank" rel="noopener noreferrer">BIND 9 ARM — zone configuration and <code>allow-transfer</code></a>. The exact settings changed in the lab.</li>
+    <li><a href="https://book.hacktricks.xyz/network-services-pentesting/pentesting-dns" target="_blank" rel="noopener noreferrer">HackTricks — Pentesting DNS</a>. A concise offensive command reference.</li>
+  </ul>
+</article>

@@ -1,0 +1,49 @@
+; ==========================================================================
+; corp.lab forward zone — seeded with the kind of records that leak a network
+; ==========================================================================
+$TTL 3600
+@       IN  SOA ns1.corp.lab. admin.corp.lab. (
+            2026102201  ; serial
+            3600        ; refresh
+            600         ; retry
+            604800      ; expire
+            300 )       ; minimum TTL
+
+; --- Name servers ---------------------------------------------------------
+@           IN  NS      ns1.corp.lab.
+@           IN  NS      ns2.corp.lab.
+ns1         IN  A       172.30.0.10
+ns2         IN  A       172.30.0.11
+
+; --- Mail -----------------------------------------------------------------
+@           IN  MX  10  mail.corp.lab.
+mail        IN  A       172.30.0.25
+autodiscover IN CNAME   mail.corp.lab.
+
+; --- Public-ish services --------------------------------------------------
+@           IN  A       172.30.0.80
+www         IN  A       172.30.0.80
+vpn         IN  A       203.0.113.10        ; the way in from outside
+
+; --- The stuff that was never meant to be public --------------------------
+; Hostnames are free reconnaissance: each one names a technology, an
+; environment, or a juicy target. An attacker reads your architecture here.
+ad01            IN  A   172.30.0.5          ; domain controller
+jenkins-dev     IN  A   172.30.0.60         ; CI, probably weak creds
+gitlab-internal IN  A   172.30.0.61
+backup          IN  A   172.30.0.70
+fileserver      IN  A   172.30.0.72
+staging         IN  A   172.30.0.81
+test            IN  A   172.30.0.82
+grafana         IN  A   172.30.0.90
+vault           IN  A   172.30.0.99         ; secrets manager
+
+; --- TXT records: notes people forget are world-readable ------------------
+@           IN  TXT     "v=spf1 mx -all"
+@           IN  TXT     "corp-lab: migration to ad01 in progress - legacy creds admin/Summer2026! still active on jenkins-dev"
+_dmarc      IN  TXT     "v=DMARC1; p=none; rua=mailto:dmarc@corp.lab"
+
+; --- Wildcard: makes naive subdomain brute-forcing lie to you -------------
+; Any name you guess resolves to this, so a brute-force wordlist reports
+; thousands of "hits." The AXFR above is how you get the REAL list.
+*           IN  A       172.30.0.200
